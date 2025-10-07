@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FlowSync Advanced URL Extractor</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap');
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Poppins', sans-serif;
+      background: radial-gradient(circle at top left, #0f0f1a, #000);
+      color: #eaeaea;
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+    }
+    header {
+      background: linear-gradient(90deg, #7a00ff, #00e0ff);
+      color: white;
+      text-align: center;
+      padding: 18px 10px;
+      font-size: 1.6em;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+    }
+    main {
+      max-width: 980px;
+      margin: 34px auto;
+      padding: 24px;
+      background: rgba(255,255,255,0.05);
+      border-radius: 20px;
+      border: 1px solid rgba(255,255,255,0.1);
+      box-shadow: 0 0 25px rgba(0,0,0,0.3);
+      backdrop-filter: blur(10px);
+    }
+    h2, h3 { margin: 8px 0 6px; color: #fff; font-weight: 600; }
+    textarea, input[type=text], input[type=file] {
+      width: 100%;
+      padding: 12px 14px;
+      margin: 10px 0;
+      border-radius: 12px;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: rgba(255,255,255,0.08);
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+      transition: all 0.3s ease;
+    }
+    textarea { height: 140px; resize: vertical; }
+    textarea:focus, input[type=text]:focus {
+      border-color: #00e0ff;
+      background: rgba(255,255,255,0.15);
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0 14px; }
+    button {
+      background: linear-gradient(90deg, #7a00ff, #00e0ff);
+      border: none; color: white; padding: 10px 18px; border-radius: 10px;
+      cursor: pointer; font-weight: 600; font-size: 14px; transition: 0.25s;
+    }
+    button:hover { transform: translateY(-1px); box-shadow: 0 0 12px rgba(0,224,255,0.5); }
+    .muted { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #ddd; }
+
+    .bar { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; }
+    .bar input[type=text] { margin: 0; }
+
+    .url-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin-top: 18px; }
+    .url-card {
+      background: rgba(255,255,255,0.05);
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px; padding: 14px; word-break: break-all; transition: 0.25s;
+    }
+    .url-card:hover { background: rgba(255,255,255,0.12); transform: translateY(-2px); }
+    .url-card.clicked { background: rgba(0,255,100,0.12); border-color: rgba(0,255,100,0.45); color: #b6ffc1; }
+    .url-card a { color: #00e0ff; text-decoration: none; font-weight: 500; }
+    .meta { margin-top: 6px; font-size: 12px; color: #9aa; display: flex; gap: 10px; align-items: center; }
+    .badge { padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.15); font-size: 11px; }
+    .badge.ok { border-color: rgba(0,255,100,0.45); color: #8cff9b; }
+
+    .footer { text-align: center; margin: 24px 0 10px; color: #777; font-size: 13px; }
+  </style>
+</head>
+<body>
+  <header>FlowSync Advanced URL Extractor</header>
+
+  <main>
+    <h2>Paste text or upload a file</h2>
+    <textarea id="textInput" placeholder="Paste text containing URLs… (supports raw text, CSV lines, logs, HTML snippets, etc.)"></textarea>
+    <input type="file" id="fileInput" multiple accept="text/*,.txt,.csv,.tsv,.log,.json,.xml,.html,.htm,.md,.rst" />
+
+    <div class="actions">
+      <button id="extractBtn">Extract URLs</button>
+      <button id="clearBtn" class="muted">Clear All</button>
+      <button id="resetClicksBtn" class="muted">Reset Click Marks</button>
+      <button id="exportBtn" class="muted">Download .txt</button>
+    </div>
+
+    <div class="bar">
+      <input type="text" id="searchBox" placeholder="Search URLs…" />
+      <button id="openAllBtn" class="muted" title="May be blocked by popup blockers">Open All (⚠️)</button>
+    </div>
+
+    <h3>Extracted URLs</h3>
+    <div class="url-list" id="urlList"></div>
+  </main>
+
+  <div class="footer">Built with ❤️ — FlowSync Premium URL Extractor</div>
+
+  <script>
+    // Robust URL patterns: with protocol, with www., and bare domain.tld[/path]
+    const PATTERNS = [
+      /\bhttps?:\/\/[\w\-._~:/?#\[\]@!$&'()*+,;=%]+/gi,         // http/https links
+      /\bwww\.[^\s<>'"(){}\[\],]+/gi,                               // www. links
+      /\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/[\w\-._~:/?#@!$&'()*+,;=%]*)?/gi // bare domains
+    ];
+
+    let urls = JSON.parse(localStorage.getItem('fsx_urls') || '[]'); // {url, clicked, addedAt}
+
+    const els = {
+      text: document.getElementById('textInput'),
+      file: document.getElementById('fileInput'),
+      list: document.getElementById('urlList'),
+      search: document.getElementById('searchBox'),
+      extract: document.getElementById('extractBtn'),
+      clear: document.getElementById('clearBtn'),
+      reset: document.getElementById('resetClicksBtn'),
+      exportBtn: document.getElementById('exportBtn'),
+      openAll: document.getElementById('openAllBtn'),
+    };
+
+    function stripTrailing(p) {
+      // Remove trailing punctuation/brackets commonly attached to URLs
+      return p.replace(/[)\]}>.,!?:;'"`]+$/g, '');
+    }
+
+    function normalize(u) {
+      if (!u) return null;
+      u = stripTrailing(u.trim());
+      if (u.includes('@')) return null; // avoid emails
+      if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+      try {
+        const url = new URL(u);
+        url.hostname = url.hostname.toLowerCase();
+        return url.toString();
+      } catch {
+        return null;
+      }
+    }
+
+    function extractFromText(text) {
+      const found = new Set();
+      for (const re of PATTERNS) {
+        for (const m of text.matchAll(re)) {
+          const cleaned = normalize(m[0]);
+          if (cleaned) found.add(cleaned);
+        }
+      }
+      return Array.from(found);
+    }
+
+    function save() {
+      localStorage.setItem('fsx_urls', JSON.stringify(urls));
+    }
+
+    function render() {
+      const q = els.search.value.trim().toLowerCase();
+      const data = urls.filter(u => u.url.toLowerCase().includes(q));
+      els.list.innerHTML = '';
+      if (!data.length) {
+        els.list.innerHTML = '<p style="color:#9aa;">No URLs yet.</p>';
+        return;
+      }
+      data.forEach((item, idx) => {
+        const card = document.createElement('div');
+        card.className = 'url-card' + (item.clicked ? ' clicked' : '');
+
+        const a = document.createElement('a');
+        a.href = item.url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = item.url;
+        a.addEventListener('click', () => markClickedByUrl(item.url));
+
+        const meta = document.createElement('div');
+        meta.className = 'meta';
+        const badge = document.createElement('span');
+        badge.className = 'badge' + (item.clicked ? ' ok' : '');
+        badge.textContent = item.clicked ? 'Clicked' : 'Not clicked';
+        const when = document.createElement('span');
+        when.textContent = new Date(item.addedAt).toLocaleString();
+        meta.appendChild(badge);
+        meta.appendChild(when);
+
+        card.appendChild(a);
+        card.appendChild(meta);
+        els.list.appendChild(card);
+      });
+    }
+
+    function addUrls(newOnes) {
+      const existing = new Set(urls.map(u => u.url));
+      let added = 0;
+      for (const u of newOnes) {
+        if (!existing.has(u)) {
+          urls.unshift({ url: u, clicked: false, addedAt: Date.now() });
+          existing.add(u);
+          added++;
+        }
+      }
+      if (added) {
+        save();
+        render();
+      }
+      return added;
+    }
+
+    function markClickedByUrl(u) {
+      const i = urls.findIndex(x => x.url === u);
+      if (i !== -1 && !urls[i].clicked) {
+        urls[i].clicked = true;
+        save();
+        // Update just the one badge visually without full rerender (optional)
+        render();
+      }
+    }
+
+    async function readFiles(files) {
+      const texts = [];
+      for (const f of files) {
+        const content = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result || '');
+          reader.onerror = reject;
+          reader.readAsText(f);
+        });
+        texts.push(String(content));
+      }
+      return texts.join('\n');
+    }
+
+    async function handleExtract() {
+      let combined = els.text.value || '';
+      if (els.file.files && els.file.files.length) {
+        try {
+          const fileText = await readFiles(els.file.files);
+          combined += '\n' + fileText;
+        } catch (e) {
+          alert('Failed to read one of the files.');
+        }
+      }
+      if (!combined.trim()) {
+        alert('Please paste text or choose a file.');
+        return;
+      }
+      const found = extractFromText(combined);
+      const added = addUrls(found);
+      alert(added ? `${added} URL${added>1?'s':''} added.` : 'No new URLs found.');
+    }
+
+    function clearAll() {
+      if (confirm('Remove all saved URLs?')) {
+        urls = [];
+        save();
+        render();
+      }
+    }
+
+    function resetClicks() {
+      urls = urls.map(u => ({ ...u, clicked: false }));
+      save();
+      render();
+    }
+
+    function downloadTxt() {
+      const content = urls.map(u => u.url).join('\n');
+      const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'urls.txt';
+      a.click();
+    }
+
+    function openAll() {
+      const q = els.search.value.trim().toLowerCase();
+      const data = urls.filter(u => u.url.toLowerCase().includes(q));
+      if (!data.length) return alert('No URLs to open.');
+      const confirmOpen = confirm(`Open ${data.length} tab(s)? Your browser may block popups.`);
+      if (!confirmOpen) return;
+      data.forEach(u => {
+        window.open(u.url, '_blank', 'noopener');
+        u.clicked = true;
+      });
+      save();
+      render();
+    }
+
+    // Wire up events
+    els.extract.addEventListener('click', handleExtract);
+    els.clear.addEventListener('click', clearAll);
+    els.reset.addEventListener('click', resetClicks);
+    els.exportBtn.addEventListener('click', downloadTxt);
+    els.search.addEventListener('input', render);
+    els.openAll.addEventListener('click', openAll);
+
+    // Auto-extract on file selection
+    els.file.addEventListener('change', () => {
+      if (els.file.files && els.file.files.length) handleExtract();
+    });
+
+    // Initial render
+    render();
+  </script>
+</body>
+</html>
